@@ -13,7 +13,7 @@ from utils.causal_simplex import PCM_simplex
 import argparse
 parser = argparse.ArgumentParser("single experiment of PCM on synthetic data")
 parser.add_argument('--data_dir', type=str, default='data_files/data/gen')
-parser.add_argument('--causality_type', type=str, default='4V_direct', help='Options: 3V_direct, 3V_indirect, 3V_both_Cycle, 3V_both_noCycle, 4V_direct, 4V_indirect, 4V_both_Cycle, 4V_both_noCycle')
+parser.add_argument('--causality_type', type=str, default='4V_direct_CMC', help='Options: 3V_direct, 3V_indirect, 3V_both_Cycle, 3V_both_noCycle, 4V_direct, 4V_indirect, 4V_both_Cycle, 4V_both_noCycle')
 
 parser.add_argument('--seed', type=int, default=97, help='random seed, for sampling a random start point for input time series')
 
@@ -30,9 +30,11 @@ parser.add_argument('--knn', type=int, default=10, help="Number of nearest neigh
 parser.add_argument('--score_type', type=str, default='corr', help="Options are err or corr or r2")
 parser.add_argument('--pcm_thres', type=float, default=0.45, help="Threshold for PCM")
 
-# name of cause and effect (each is single variable, the rest are all treated as conditions)
+# name of cause, effect, and optional condition variables
 parser.add_argument('--cause', type=str, default='W')
-parser.add_argument('--effect', type=str, default='Z')
+parser.add_argument('--effect', type=str, default='Y')
+parser.add_argument('--cond', type=str, nargs='+', default=['X'],
+                    help='Condition variable names; if omitted, use all variables except cause and effect')
 
 args=parser.parse_args()
 
@@ -93,7 +95,9 @@ for file_name in file_names:
 
     # get the name lists of cause, effect and condition
     var_list = df.columns
-    list_conditions=[var for var in var_list if var!=args.cause and var!=args.effect]
+    list_conditions = args.cond if args.cond is not None else [
+        var for var in var_list if var != args.cause and var != args.effect
+    ]
 
     outputs = []
     for cause, effect in [(args.cause, args.effect), (args.effect, args.cause)]:
@@ -116,7 +120,8 @@ for file_name in file_names:
     metric_name = {'err': 'Error', 'corr': 'Correlation', 'r2': 'R2'}[args.score_type]
     result_indices = [determine_condition(output, args.score_type, args.pcm_thres) for output in outputs]
     conclusions = [
-        'The other variables are condition.' if result_idx else 'The other variables are not condition.'
+        'The specified condition variables are condition.'
+        if result_idx else 'The specified condition variables are not condition.'
         for result_idx in result_indices
     ]
 
@@ -156,5 +161,5 @@ for file_name in file_names:
             f'{cause} -> {effect:<7} {output[metric_index]:>14.6g} '
             f'{output[metric_index + 1]:>14.6g} {output[metric_index + 2]:>14.6g}'
         )
-        print(f'  判定: {"他の変数は条件" if result_idx else "他の変数は条件ではない"}')
+        print(f'  判定: {"指定した条件変数は条件" if result_idx else "指定した条件変数は条件ではない"}')
     print(f'保存先: {os.path.join(save_dir, file_save_name)}')

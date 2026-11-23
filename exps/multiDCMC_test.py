@@ -32,7 +32,8 @@ parser.add_argument('--dcmc_thres', type=float, default=0.5, help="Threshold for
 
 # name of cause and effect (each is single variable, the rest are all treated as conditions)
 parser.add_argument('--cause', type=str, default='W')
-parser.add_argument('--effect', type=str, default='Z')
+parser.add_argument('--effect', type=str, default='Y')
+parser.add_argument('--cond', type=str, nargs='+', default=['X'])
 
 args=parser.parse_args()
 
@@ -80,7 +81,9 @@ for file_name in file_names:
     var_list = df.columns
     list_cause=[args.cause]
     list_effect=[args.effect]
-    list_conditions=[var for var in var_list if var!=args.cause and var!=args.effect]
+    list_conditions = args.cond if args.cond is not None else [
+        var for var in var_list if var != args.cause and var != args.effect
+    ]
 
     # Initialize DCMC
     dcmc=DCMC_simplex(df=df, causes=list_cause, effects=list_effect, cond=list_conditions, tau=args.tau, emd=args.emd, L=args.L, knn=args.knn)

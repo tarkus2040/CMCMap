@@ -1,7 +1,6 @@
 # 4V systems, where X and Y and directly causally connected, the other two vars W and Z are either their parents/children or independent from them, hence partial cross mapping doesn't work.
 
-# case 1: chain W->X->Y->Z
-# case 2: W->X, X->Y, X->Z (kinda like a fork)
+# chain W->X->Y->Z
 
 import os, sys
 root=os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -38,7 +37,7 @@ np.random.seed(args.seed)
 Rw=3.7
 Rx=3.78
 Ry=3.72
-Rz=3.7
+Rz=3.74
 
 # Interations/Coupling strength
 Awx=0.4

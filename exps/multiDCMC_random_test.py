@@ -18,10 +18,10 @@ parser = argparse.ArgumentParser(
     "Run DCMC for all variable pairs over random contiguous time-series windows"
 )
 parser.add_argument('--data_dir', type=str, default='data_files/data/gen')
-parser.add_argument('--causality_type', type=str, default='3V_both_Cycle')
+parser.add_argument('--causality_type', type=str, default='4V_both_CMC')
 parser.add_argument('--seed', type=int, default=97, help='seed used to choose window start indices')
 parser.add_argument('--L', type=int, default=1000, help='length of each input time-series window')
-parser.add_argument('--repeats', type=int, default=5, help='number of random windows per dataset')
+parser.add_argument('--repeats', type=int, default=10, help='number of random windows per dataset')
 parser.add_argument('--noiseType', type=str, default='None')
 parser.add_argument('--noiseInjectType', type=str, default='add')
 parser.add_argument('--noiseLevel', type=float, default=1e-2)

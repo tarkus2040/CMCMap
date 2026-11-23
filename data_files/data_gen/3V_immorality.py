@@ -35,8 +35,8 @@ Ry = 3.78
 Rz = 3.72
 
 # Interations/Coupling strength
-Axy=0.35
-Azy=0.35
+Axy=0.4
+Azy=0.4
 
 flag_rerun=True # to start running
 while(flag_rerun):
