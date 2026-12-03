@@ -63,6 +63,13 @@ parser.add_argument('--knn', type=int, default=10)
 parser.add_argument('--score_type', choices=('err', 'corr', 'r2'), default='corr')
 parser.add_argument('--pcm_thres', type=float, default=0.45)
 parser.add_argument(
+    '--cond',
+    type=str,
+    nargs='+',
+    default=None,
+    help='Condition variable names; if omitted, use all variables except each cause/effect pair',
+)
+parser.add_argument(
     '--output_dir',
     type=str,
     default=os.path.join('outputs', 'multiPCM_random_test'),
@@ -76,6 +83,10 @@ if args.repeats <= 0:
     parser.error('--repeats must be greater than 0')
 if args.tau <= 0 or args.emd <= 0 or args.knn <= 0:
     parser.error('--tau, --emd, and --knn must be greater than 0')
+
+condition_label = (
+    'all_except_pair' if args.cond is None else f'cond_{"_".join(args.cond)}'
+)
 
 rng = np.random.default_rng(args.seed)
 file_names = get_file_names(
@@ -100,6 +111,11 @@ for file_name in file_names:
     df = dataset.df
     variables = list(df.columns)
 
+    if args.cond is not None:
+        missing_conditions = [name for name in args.cond if name not in variables]
+        if missing_conditions:
+            raise ValueError(f'{csv_path} does not contain condition variables: {missing_conditions}')
+
     if len(variables) < 3:
         raise ValueError(
             f'{csv_path} must contain at least three variables for PCM conditioning'
@@ -118,7 +134,7 @@ for file_name in file_names:
     pairs = list(combinations(variables, 2))
 
     for first_variable, second_variable in pairs:
-        conditions = [
+        conditions = args.cond if args.cond is not None else [
             name for name in variables if name not in (first_variable, second_variable)
         ]
         directions = [
@@ -154,14 +170,14 @@ for file_name in file_names:
             for output in direction_outputs
         ]
         conclusions = [
-            '他の変数は条件' if result_idx else '他の変数は条件ではない'
+            '指定した条件変数は条件' if result_idx else '指定した条件変数は条件ではない'
             for result_idx in result_indices
         ]
 
         file_save_name = (
             f'{file_name}_{first_variable}_to_{second_variable}'
             f'_L{args.L}_repeats{args.repeats}_tau{args.tau}_emd{args.emd}'
-            f'_knn{args.knn}_pcmThres{args.pcm_thres}_{args.score_type}'
+            f'_knn{args.knn}_{condition_label}_pcmThres{args.pcm_thres}_{args.score_type}'
         )
         output_path = os.path.join(save_dir, file_save_name + '_output.txt')
 
@@ -232,7 +248,8 @@ for file_name in file_names:
 summary_path = os.path.join(
     save_dir,
     f'all_pairs_{args.causality_type}_seed{args.seed}_L{args.L}_repeats{args.repeats}'
-    f'_tau{args.tau}_emd{args.emd}_knn{args.knn}_pcmThres{args.pcm_thres}'
+    f'_tau{args.tau}_emd{args.emd}_knn{args.knn}_{condition_label}'
+    f'_pcmThres{args.pcm_thres}'
     f'_{args.score_type}.csv',
 )
 with open(summary_path, 'w', newline='', encoding='utf-8-sig') as summary_file:

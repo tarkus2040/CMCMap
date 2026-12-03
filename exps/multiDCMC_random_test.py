@@ -2,7 +2,9 @@ import argparse
 import csv
 import os
 import random
+import re
 import sys
+from collections import defaultdict
 from itertools import combinations
 
 import numpy as np
@@ -14,14 +16,49 @@ from data_loaders.generated.multivar import MyMultivarData
 from utils.causal_simplex import DCMC_simplex
 
 
+def judge_causality(dir_score_c2e, dir_score_e2c, cause, effect, thres):
+    if dir_score_c2e >= thres and dir_score_e2c < thres:
+        return 1, f'直接因果を検出: {cause} -> {effect}'
+    if dir_score_e2c >= thres and dir_score_c2e < thres:
+        return 2, f'直接因果を検出: {effect} -> {cause}'
+    if dir_score_c2e >= thres and dir_score_e2c >= thres:
+        return 3, f'双方向の直接因果を検出: {cause} <-> {effect}'
+    return 0, '直接因果は検出されませんでした。'
+
+
+def find_target_files(data_folder, prefix):
+    if not os.path.isdir(data_folder):
+        raise FileNotFoundError(f'データディレクトリが見つかりません: {data_folder}')
+
+    pattern = re.compile(rf'^{re.escape(prefix)}_(\d+)\.csv$')
+    numbered_files = []
+
+    for entry in os.listdir(data_folder):
+        match = pattern.match(entry)
+        if match:
+            numbered_files.append((int(match.group(1)), os.path.splitext(entry)[0]))
+
+    if numbered_files:
+        numbered_files.sort(key=lambda item: item[0])
+        return [name for _, name in numbered_files]
+
+    single_csv = os.path.join(data_folder, f'{prefix}.csv')
+    if os.path.isfile(single_csv):
+        return [prefix]
+
+    raise FileNotFoundError(
+        f'{data_folder} 内に {prefix}_<番号>.csv または {prefix}.csv が見つかりません'
+    )
+
+
 parser = argparse.ArgumentParser(
-    "Run DCMC for all variable pairs over random contiguous time-series windows"
+    "Run DCMC for all variable pairs over numbered datasets and compute mean/std"
 )
 parser.add_argument('--data_dir', type=str, default='data_files/data/gen')
-parser.add_argument('--causality_type', type=str, default='4V_both_CMC')
+parser.add_argument('--causality_type', type=str, default='4V_Cycle_CMC')
 parser.add_argument('--seed', type=int, default=97, help='seed used to choose window start indices')
 parser.add_argument('--L', type=int, default=1000, help='length of each input time-series window')
-parser.add_argument('--repeats', type=int, default=10, help='number of random windows per dataset')
+parser.add_argument('--repeats', type=int, default=1, help='number of random windows per dataset')
 parser.add_argument('--noiseType', type=str, default='None')
 parser.add_argument('--noiseInjectType', type=str, default='add')
 parser.add_argument('--noiseLevel', type=float, default=1e-2)
@@ -29,6 +66,13 @@ parser.add_argument('--tau', type=int, default=1)
 parser.add_argument('--emd', type=int, default=3)
 parser.add_argument('--knn', type=int, default=4)
 parser.add_argument('--dcmc_thres', type=float, default=0.5)
+parser.add_argument(
+    '--cond',
+    type=str,
+    nargs='+',
+    default=None,
+    help='Condition variable names; if omitted, use all variables except each cause/effect pair',
+)
 parser.add_argument(
     '--output_dir',
     type=str,
@@ -44,45 +88,45 @@ if args.repeats <= 0:
 if args.tau <= 0 or args.emd <= 0 or args.knn <= 0:
     parser.error('--tau, --emd, and --knn must be greater than 0')
 
+condition_label = (
+    'all_except_pair' if args.cond is None else f'cond_{"_".join(args.cond)}'
+)
+
 random.seed(args.seed)
 rng = np.random.default_rng(args.seed)
 
 if args.noiseType is not None and args.noiseType.lower() != 'none':
-    if args.causality_type in ('3V_direct', '4V_both_noCycle', '4V_both_Cycle'):
-        prefix = f'{args.causality_type}_{args.noiseType}_{args.noiseInjectType}_{args.noiseLevel}'
-        file_names = [f'{prefix}_{index}' for index in (1, 2, 3)]
-    elif args.causality_type in ('3V_indirect', '3V_both_noCycle', '3V_both_Cycle'):
-        file_names = [f'{args.causality_type}_{args.noiseType}_{args.noiseInjectType}_{args.noiseLevel}']
-    elif args.causality_type in ('4V_direct', '4V_indirect'):
-        prefix = f'{args.causality_type}_{args.noiseType}_{args.noiseInjectType}_{args.noiseLevel}'
-        file_names = [f'{prefix}_{index}' for index in (1, 2)]
-    else:
-        file_names = [f'{args.causality_type}_{args.noiseType}_{args.noiseInjectType}_{args.noiseLevel}']
+    prefix = f'{args.causality_type}_{args.noiseType}_{args.noiseInjectType}_{args.noiseLevel}'
 else:
-    if args.causality_type in ('3V_direct', '4V_both_noCycle', '4V_both_Cycle'):
-        prefix = f'{args.causality_type}_noNoise'
-        file_names = [f'{prefix}_{index}' for index in (1, 2, 3)]
-    elif args.causality_type in ('3V_indirect', '3V_both_noCycle', '3V_both_Cycle'):
-        file_names = [f'{args.causality_type}_noNoise']
-    elif args.causality_type in ('4V_direct', '4V_indirect'):
-        prefix = f'{args.causality_type}_noNoise'
-        file_names = [f'{prefix}_{index}' for index in (1, 2)]
-    else:
-        file_names = [f'{args.causality_type}_noNoise']
+    prefix = f'{args.causality_type}_noNoise'
+
+data_folder = os.path.join(root, args.data_dir, args.causality_type)
+file_names = find_target_files(data_folder, prefix)
+print(f'対象ファイル数: {len(file_names)} ({file_names[0]} .. {file_names[-1]})')
 
 output_root = args.output_dir
 if not os.path.isabs(output_root):
     output_root = os.path.join(root, output_root)
 save_dir = os.path.join(output_root, args.causality_type, f'seed{args.seed}')
+npy_dir = os.path.join(save_dir, 'npy')
 os.makedirs(save_dir, exist_ok=True)
+os.makedirs(npy_dir, exist_ok=True)
 
-summary_rows = []
+per_file_rows = []
+pair_file_means = defaultdict(list)
+pair_conditions = {}
 
 for file_name in file_names:
-    csv_path = os.path.join(root, args.data_dir, args.causality_type, f'{file_name}.csv')
+    print(file_name)
+    csv_path = os.path.join(data_folder, f'{file_name}.csv')
     dataset = MyMultivarData(csv_path)
     df = dataset.df
     variables = list(df.columns)
+
+    if args.cond is not None:
+        missing_conditions = [name for name in args.cond if name not in variables]
+        if missing_conditions:
+            raise ValueError(f'{csv_path} does not contain condition variables: {missing_conditions}')
 
     if len(variables) < 2:
         raise ValueError(f'{csv_path} must contain at least two variables')
@@ -92,7 +136,6 @@ for file_name in file_names:
         )
 
     available_starts = len(df) - args.L + 1
-    # Use distinct starts whenever there are enough possible windows; otherwise allow repeats.
     start_indices = rng.choice(
         available_starts,
         size=args.repeats,
@@ -101,7 +144,9 @@ for file_name in file_names:
     pairs = list(combinations(variables, 2))
 
     for cause, effect in pairs:
-        conditions = [name for name in variables if name not in (cause, effect)]
+        conditions = args.cond if args.cond is not None else [
+            name for name in variables if name not in (cause, effect)
+        ]
         run_outputs = []
 
         for start in start_indices:
@@ -121,45 +166,25 @@ for file_name in file_names:
 
         run_outputs = np.asarray(run_outputs, dtype=float)
         mean_output = np.mean(run_outputs, axis=0)
-        dir_score_c2e, dir_score_e2c = mean_output[:2]
+        result_idx, conclusion = judge_causality(
+            mean_output[0], mean_output[1], cause, effect, args.dcmc_thres
+        )
 
-        if dir_score_c2e >= args.dcmc_thres and dir_score_e2c < args.dcmc_thres:
-            result_idx = 1
-            conclusion = f'直接因果を検出: {cause} -> {effect}'
-        elif dir_score_e2c >= args.dcmc_thres and dir_score_c2e < args.dcmc_thres:
-            result_idx = 2
-            conclusion = f'直接因果を検出: {effect} -> {cause}'
-        elif dir_score_c2e >= args.dcmc_thres and dir_score_e2c >= args.dcmc_thres:
-            result_idx = 3
-            conclusion = f'双方向の直接因果を検出: {cause} <-> {effect}'
-        else:
-            result_idx = 0
-            conclusion = '直接因果は検出されませんでした。'
+        pair_key = (cause, effect)
+        pair_file_means[pair_key].append(mean_output)
+        pair_conditions[pair_key] = conditions
 
         pair_label = f'{cause}_to_{effect}'
         file_save_name = (
             f'{file_name}_{pair_label}_L{args.L}_repeats{args.repeats}'
-            f'_tau{args.tau}_emd{args.emd}_knn{args.knn}_dcmcThres{args.dcmc_thres}'
+            f'_tau{args.tau}_emd{args.emd}_knn{args.knn}'
+            f'_{condition_label}_dcmcThres{args.dcmc_thres}'
         )
-        output_path = os.path.join(save_dir, file_save_name + '_output.txt')
+        np.save(os.path.join(npy_dir, file_save_name + '_output.npy'), mean_output)
+        np.save(os.path.join(npy_dir, file_save_name + '_runs.npy'), run_outputs)
+        np.save(os.path.join(npy_dir, file_save_name + '_result_idx.npy'), result_idx)
 
-        with open(output_path, 'w', encoding='utf-8') as output_file:
-            output_file.write(f'Dataset: {file_name}\n')
-            output_file.write(f'Cause: {cause}  Effect: {effect}\n')
-            output_file.write(f'Conditions: {", ".join(conditions) if conditions else "なし"}\n')
-            output_file.write(f'Window length: {args.L}  Repeats: {args.repeats}\n')
-            output_file.write(f'Start indices: {", ".join(map(str, start_indices))}\n')
-            output_file.write(f'Direct causality threshold: {args.dcmc_thres}\n\n')
-            output_file.write(f'{"Score":<28} {f"{cause} -> {effect}":>16} {f"{effect} -> {cause}":>16}\n')
-            output_file.write(f'{"Direct causality (DCMC)":<28} {mean_output[0]:>16.6g} {mean_output[1]:>16.6g}\n')
-            output_file.write(f'{"Cross mapping (CMC)":<28} {mean_output[2]:>16.6g} {mean_output[3]:>16.6g}\n')
-            output_file.write(f'\n判定: {conclusion}\n')
-
-        np.save(os.path.join(save_dir, file_save_name + '_output.npy'), mean_output)
-        np.save(os.path.join(save_dir, file_save_name + '_runs.npy'), run_outputs)
-        np.save(os.path.join(save_dir, file_save_name + '_result_idx.npy'), result_idx)
-
-        summary_rows.append({
+        per_file_rows.append({
             'dataset': file_name,
             'cause': cause,
             'effect': effect,
@@ -174,22 +199,87 @@ for file_name in file_names:
             'result': conclusion,
         })
 
-        print(f'\nデータ: {file_name}  変数ペア: {cause} / {effect}')
-        print(f'使用区間長: {args.L}  繰り返し: {args.repeats}')
-        print(f'始点: {", ".join(map(str, start_indices))}')
-        print(f'{"スコア":<24} {f"{cause} -> {effect}":>16} {f"{effect} -> {cause}":>16}')
-        print(f'{"直接因果 (DCMC) 平均":<24} {mean_output[0]:>16.6g} {mean_output[1]:>16.6g}')
-        print(f'{"クロスマッピング (CMC) 平均":<24} {mean_output[2]:>16.6g} {mean_output[3]:>16.6g}')
-        print(f'判定: {conclusion}')
-        print(f'保存先: {output_path}')
-
-summary_path = os.path.join(
-    save_dir,
-    f'all_pairs_{args.causality_type}_seed{args.seed}_L{args.L}_repeats{args.repeats}'
-    f'_tau{args.tau}_emd{args.emd}_knn{args.knn}_dcmcThres{args.dcmc_thres}.csv',
+# 1. 各ファイルごとの詳細CSVを保存
+base_tag = (
+    f'{prefix}_nFiles{len(file_names)}_seed{args.seed}_L{args.L}_repeats{args.repeats}'
+    f'_tau{args.tau}_emd{args.emd}_knn{args.knn}'
+    f'_{condition_label}_dcmcThres{args.dcmc_thres}'
 )
-with open(summary_path, 'w', newline='', encoding='utf-8-sig') as summary_file:
-    writer = csv.DictWriter(summary_file, fieldnames=summary_rows[0].keys())
+per_file_csv_path = os.path.join(save_dir, f'per_file_{base_tag}.csv')
+with open(per_file_csv_path, 'w', newline='', encoding='utf-8-sig') as f:
+    writer = csv.DictWriter(f, fieldnames=per_file_rows[0].keys())
     writer.writeheader()
-    writer.writerows(summary_rows)
-print(f'\n全ペアの集約結果: {summary_path}')
+    writer.writerows(per_file_rows)
+
+# 2. 全ファイルにわたる平均値・標準偏差を集計して保存
+aggregated_rows = []
+agg_txt_path = os.path.join(save_dir, f'aggregated_{base_tag}.txt')
+
+with open(agg_txt_path, 'w', encoding='utf-8') as agg_file:
+    header = (
+        f'Prefix: {prefix}\n'
+        f'Num files: {len(file_names)} ({file_names[0]} .. {file_names[-1]})\n'
+        f'Window length: {args.L}  Repeats per file: {args.repeats}\n'
+        f'Direct causality threshold: {args.dcmc_thres}\n'
+        f'Std ddof: {1 if len(file_names) > 1 else 0}\n'
+    )
+    agg_file.write(header + '\n')
+    print('\n=== 最終集計結果（全データセット平均 ± 標準偏差） ===')
+    print(header)
+
+    for (cause, effect), file_means in pair_file_means.items():
+        scores = np.asarray(file_means, dtype=float)
+        ddof = 1 if len(scores) > 1 else 0
+        overall_mean = np.mean(scores, axis=0)
+        overall_std = np.std(scores, axis=0, ddof=ddof)
+
+        result_idx, conclusion = judge_causality(
+            overall_mean[0], overall_mean[1], cause, effect, args.dcmc_thres
+        )
+        conditions = pair_conditions[(cause, effect)]
+
+        aggregated_rows.append({
+            'prefix': prefix,
+            'num_files': len(scores),
+            'cause': cause,
+            'effect': effect,
+            'conditions': ','.join(conditions),
+            'window_length': args.L,
+            'repeats_per_file': args.repeats,
+            'dcmc_cause_to_effect_mean': overall_mean[0],
+            'dcmc_cause_to_effect_std': overall_std[0],
+            'dcmc_effect_to_cause_mean': overall_mean[1],
+            'dcmc_effect_to_cause_std': overall_std[1],
+            'cmc_cause_to_effect_mean': overall_mean[2],
+            'cmc_cause_to_effect_std': overall_std[2],
+            'cmc_effect_to_cause_mean': overall_mean[3],
+            'cmc_effect_to_cause_std': overall_std[3],
+            'result_idx': result_idx,
+            'result': conclusion,
+        })
+
+        dcmc_c2e_str = f'{overall_mean[0]:.6g} ± {overall_std[0]:.6g}'
+        dcmc_e2c_str = f'{overall_mean[1]:.6g} ± {overall_std[1]:.6g}'
+        cmc_c2e_str = f'{overall_mean[2]:.6g} ± {overall_std[2]:.6g}'
+        cmc_e2c_str = f'{overall_mean[3]:.6g} ± {overall_std[3]:.6g}'
+
+        block = (
+            f'変数ペア: {cause} / {effect}  条件変数: {", ".join(conditions) if conditions else "なし"}\n'
+            f'{"スコア":<24} {f"{cause} -> {effect}":>24} {f"{effect} -> {cause}":>24}\n'
+            f'{"直接因果 (DCMC)":<24} {dcmc_c2e_str:>24} {dcmc_e2c_str:>24}\n'
+            f'{"クロスマッピング (CMC)":<24} {cmc_c2e_str:>24} {cmc_e2c_str:>24}\n'
+            f'判定 (平均値ベース): {conclusion}\n\n'
+        )
+        agg_file.write(block)
+        print(block, end='')
+
+agg_csv_path = os.path.join(save_dir, f'aggregated_{base_tag}.csv')
+with open(agg_csv_path, 'w', newline='', encoding='utf-8-sig') as f:
+    writer = csv.DictWriter(f, fieldnames=aggregated_rows[0].keys())
+    writer.writeheader()
+    writer.writerows(aggregated_rows)
+
+print(f'ファイル別詳細結果: {per_file_csv_path}')
+print(f'最終集計結果 (CSV): {agg_csv_path}')
+print(f'最終集計結果 (TXT): {agg_txt_path}')
+print(f'個別結果のNumpy配列: {npy_dir}')
