@@ -22,7 +22,7 @@ parser.add_argument('--L', type=int, default=1000, help='length of time series')
 parser.add_argument('--noiseType', type=str, default='None', help='type of noise. Options: gNoise, lpNoise, or None')
 parser.add_argument('--noiseInjectType', type=str, default='add', help='type of noise injection. Options: add, mult, both')
 parser.add_argument('--noiseLevel', type=float, default=2e-2, help='noise level')
-parser.add_argument('--TSnum', type=int, default=10, help='number of time series to generate')
+parser.add_argument('--TSnum', type=int, default=100, help='number of time series to generate')
 args=parser.parse_args()
 
 random.seed(args.seed)
@@ -121,7 +121,7 @@ for i in range(1, args.TSnum+1):
             W[t]=W[t-1]*noiseW_mult*(Rw-Rw*W[t-1])+noiseW_add
             X[t]=X[t-1]*noiseX_mult*(Rx-Rx*X[t-1]-Awx*W[t-1])+noiseX_add
             Y[t]=Y[t-1]*noiseY_mult*(Ry-Ry*Y[t-1]-Axy*X[t-1])+noiseY_add
-            Z[t]=Z[t-1]*noiseZ_mult*(Rz-Rz*Z[t-1]-Ayz*Z[t-1])+noiseZ_add
+            Z[t]=Z[t-1]*noiseZ_mult*(Rz-Rz*Z[t-1]-Ayz*Y[t-1])+noiseZ_add
 
             # 3. check for numerical stability
             if np.any(np.isnan([W[t],X[t],Y[t],Z[t]])) or np.any(np.isinf([W[t],X[t],Y[t],Z[t]])):

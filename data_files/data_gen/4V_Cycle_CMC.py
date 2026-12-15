@@ -22,7 +22,7 @@ parser.add_argument('--L', type=int, default=1000, help='length of time series')
 parser.add_argument('--noiseType', type=str, default='None', help='type of noise. Options: gNoise, lpNoise, or None')
 parser.add_argument('--noiseInjectType', type=str, default='add', help='type of noise injection. Options: add, mult, both')
 parser.add_argument('--noiseLevel', type=float, default=2e-2, help='noise level')
-parser.add_argument('--TSnum', type=int, default=10, help='number of time series to generate')
+parser.add_argument('--TSnum', type=int, default=100, help='number of time series to generate')
 args=parser.parse_args()
 
 random.seed(args.seed)

@@ -52,10 +52,10 @@ def find_target_files(data_folder, prefix):
 
 
 parser = argparse.ArgumentParser(
-    "Run DCMC for all variable pairs over numbered datasets and compute mean/std"
+    "Run DCMC for specified or all variable pairs over numbered datasets and compute mean/std"
 )
 parser.add_argument('--data_dir', type=str, default='data_files/data/gen')
-parser.add_argument('--causality_type', type=str, default='4V_Cycle_CMC')
+parser.add_argument('--causality_type', type=str, default='4V_Chain_CMC')
 parser.add_argument('--seed', type=int, default=97, help='seed used to choose window start indices')
 parser.add_argument('--L', type=int, default=1000, help='length of each input time-series window')
 parser.add_argument('--repeats', type=int, default=1, help='number of random windows per dataset')
@@ -67,10 +67,22 @@ parser.add_argument('--emd', type=int, default=3)
 parser.add_argument('--knn', type=int, default=4)
 parser.add_argument('--dcmc_thres', type=float, default=0.5)
 parser.add_argument(
+    '--cause',
+    type=str,
+    default='W',
+    help='Cause variable name; if omitted with --effect, run all pairs',
+)
+parser.add_argument(
+    '--effect',
+    type=str,
+    default='Z',
+    help='Effect variable name; if omitted with --cause, run all pairs',
+)
+parser.add_argument(
     '--cond',
     type=str,
     nargs='+',
-    default=None,
+    default=['X', 'Y'],
     help='Condition variable names; if omitted, use all variables except each cause/effect pair',
 )
 parser.add_argument(
@@ -87,7 +99,14 @@ if args.repeats <= 0:
     parser.error('--repeats must be greater than 0')
 if args.tau <= 0 or args.emd <= 0 or args.knn <= 0:
     parser.error('--tau, --emd, and --knn must be greater than 0')
+if (args.cause is None) != (args.effect is None):
+    parser.error('--cause and --effect must either both be specified or both be omitted')
+if args.cause is not None and args.cause == args.effect:
+    parser.error('--cause and --effect must be different variables')
 
+pair_mode_label = (
+    f'{args.cause}_to_{args.effect}' if args.cause is not None else 'all_pairs'
+)
 condition_label = (
     'all_except_pair' if args.cond is None else f'cond_{"_".join(args.cond)}'
 )
@@ -123,6 +142,11 @@ for file_name in file_names:
     df = dataset.df
     variables = list(df.columns)
 
+    if args.cause is not None:
+        missing_pair_vars = [name for name in (args.cause, args.effect) if name not in variables]
+        if missing_pair_vars:
+            raise ValueError(f'{csv_path} does not contain specified variables: {missing_pair_vars}')
+
     if args.cond is not None:
         missing_conditions = [name for name in args.cond if name not in variables]
         if missing_conditions:
@@ -141,12 +165,25 @@ for file_name in file_names:
         size=args.repeats,
         replace=args.repeats > available_starts,
     )
-    pairs = list(combinations(variables, 2))
+    pairs = (
+        [(args.cause, args.effect)]
+        if args.cause is not None
+        else list(combinations(variables, 2))
+    )
 
     for cause, effect in pairs:
-        conditions = args.cond if args.cond is not None else [
-            name for name in variables if name not in (cause, effect)
-        ]
+        if args.cond is not None:
+            overlap = [name for name in args.cond if name in (cause, effect)]
+            if overlap:
+                raise ValueError(
+                    f'--cond contains cause/effect variables ({overlap}) for pair ({cause}, {effect})'
+                )
+            conditions = args.cond
+        else:
+            conditions = [
+                name for name in variables if name not in (cause, effect)
+            ]
+
         run_outputs = []
 
         for start in start_indices:
@@ -201,7 +238,7 @@ for file_name in file_names:
 
 # 1. 各ファイルごとの詳細CSVを保存
 base_tag = (
-    f'{prefix}_nFiles{len(file_names)}_seed{args.seed}_L{args.L}_repeats{args.repeats}'
+    f'{prefix}_{pair_mode_label}_nFiles{len(file_names)}_seed{args.seed}_L{args.L}_repeats{args.repeats}'
     f'_tau{args.tau}_emd{args.emd}_knn{args.knn}'
     f'_{condition_label}_dcmcThres{args.dcmc_thres}'
 )
@@ -218,6 +255,7 @@ agg_txt_path = os.path.join(save_dir, f'aggregated_{base_tag}.txt')
 with open(agg_txt_path, 'w', encoding='utf-8') as agg_file:
     header = (
         f'Prefix: {prefix}\n'
+        f'Target pair: {pair_mode_label}\n'
         f'Num files: {len(file_names)} ({file_names[0]} .. {file_names[-1]})\n'
         f'Window length: {args.L}  Repeats per file: {args.repeats}\n'
         f'Direct causality threshold: {args.dcmc_thres}\n'

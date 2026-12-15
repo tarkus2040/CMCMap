@@ -54,7 +54,7 @@ parser.add_argument('--data_dir', type=str, default='data_files/data/gen')
 parser.add_argument(
     '--causality_type',
     type=str,
-    default='4V_Cycle_CMC',
+    default='4V_Chain_CMC',
     help='Options: 3V_direct, 3V_indirect, 3V_both_Cycle, 3V_both_noCycle, 4V_direct, 4V_indirect, 4V_both_Cycle, 4V_both_noCycle',
 )
 parser.add_argument('--seed', type=int, default=97, help='random seed, for sampling a random start point for input time series')
@@ -71,7 +71,7 @@ parser.add_argument('--dcmc_thres', type=float, default=0.5, help='Threshold for
 
 parser.add_argument('--cause', type=str, default='W')
 parser.add_argument('--effect', type=str, default='Z')
-parser.add_argument('--cond', type=str, nargs='+', default=['X'])
+parser.add_argument('--cond', type=str, nargs='+', default=['Y'], help='List of conditioning variables. If not specified, all other variables will be used as conditions.')
 
 args = parser.parse_args()
 
